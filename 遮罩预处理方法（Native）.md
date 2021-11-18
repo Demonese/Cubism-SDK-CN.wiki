@@ -10,7 +10,7 @@ Live2D Cubism SDK for Native 采用“预处理”的方法，在模型绘制过
 使用这种方法，每次 Drawable 需要蒙版时，都会发生切换渲染目标和清除缓冲区等相对昂贵的处理。  
 因此，它可能会导致智能手机上的绘图速度下降。   
 
-![原理绘制方法](https://docs.live2d.com/wp-content/uploads/2018/05/8e50dcc28b936e00087565a75b5e780c.png)
+![原理绘制方法](https://github.com/Demonese/Cubism-SDK-CN/raw/main/image/1.png)
 
 但是，仅仅提前准备蒙版需要多个蒙版缓冲区，这会给内存带来压力。  
 为了解决这个问题，可以对一个蒙版缓冲区进行以下处理，以减少内存压力，将其视为正在同时使用的多个蒙版缓冲区。   

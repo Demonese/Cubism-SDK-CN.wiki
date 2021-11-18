@@ -19,7 +19,7 @@ Live2D Cubism SDK for Native 采用“预处理”的方法，在模型绘制过
 
 由于所有蒙版都是预先生成的，因此接收相同蒙版指定的 Drawable 可以减少使用相同蒙版图像生成的张数。 
 
-![合并前后](https://docs.live2d.com/wp-content/uploads/2018/05/a975a4adfa3fc83abe5b7777a689a7a5.png)
+![合并前后](https://github.com/Demonese/Cubism-SDK-CN/raw/main/image/2.png)
 
 这个过程是在 CubismRenderer\_OpenGLES2::Initialize 函数调用中完成的。   
 这是由 CubismClippingManager\_OpenGLES2::Initialize 函数完成的。   

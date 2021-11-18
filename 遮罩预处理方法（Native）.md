@@ -74,7 +74,7 @@ void CubismClippingManager_OpenGLES2::Initialize(CubismModel& model, csmInt32 dr
 ![不同的分割方式](https://docs.live2d.com/wp-content/uploads/2018/05/e1c7fc87e3c9bb71be7a93a1b37e2cfc.png)
 
 此外，为了防止蒙版图像被压坏，请使用应用蒙版的所有 Drawable 矩形绘制蒙版。  
-因此，需要使用蒙版生成范围、蒙版和矩阵。   
+因此，需要为使用的蒙版生成范围、蒙版和变换矩阵。   
 
 ![处理多分割蒙版](https://docs.live2d.com/wp-content/uploads/2018/05/2018-05-14_15h09_41-2.png)
 
@@ -238,4 +238,340 @@ void CubismClippingManager_OpenGLES2::SetupLayoutBounds(csmInt32 usingClipCount)
         }
     }
 }
+```
+
+### 蒙版绘制，生成蒙版使用的矩阵 
+
+根据绘制前检查的矩形范围和所在位置，准备用于生成蒙版和蒙版使用的变换矩阵。 
+
+```c++
+// --- 实际画一个蒙版  ---
+CubismClippingContext* clipContext = _clippingContextListForMask[clipIndex];
+csmRectF* allClippedDrawRect = clipContext->_allClippedDrawRect; // 使用此蒙版在所有绘图对象的逻辑坐标上的封闭矩形 
+csmRectF* layoutBoundsOnTex01 = clipContext->_layoutBounds; // 把蒙版放在这里 
+
+// 在模型坐标上使用具有适当边距的矩形 
+csmFloat32 MARGIN = 0.05f;
+_tmpBoundsOnModel.SetRect(allClippedDrawRect);
+_tmpBoundsOnModel.Expand(allClippedDrawRect->Width * MARGIN, allClippedDrawRect->Height * MARGIN);
+//########## 本来，不需要使用整个分配的区域，所需的最小大小就可以了。 
+// 译者注：弄个包围盒
+
+// 找到着色器的公式，不考虑旋转时如下 
+// movePeriod' = movePeriod * scaleX + offX		  [[ movePeriod' = (movePeriod - tmpBoundsOnModel.movePeriod)*scale + layoutBoundsOnTex01.movePeriod ]]
+csmFloat32 scaleX = layoutBoundsOnTex01->Width / _tmpBoundsOnModel.Width;
+csmFloat32 scaleY = layoutBoundsOnTex01->Height / _tmpBoundsOnModel.Height;
+
+// 查找生成蒙版时要使用的矩阵 
+{
+    // 找到传递给着色器的矩阵 <<<<<<<<<<<<<<<<<<<<<<<< 需要优化（逆序计算来简化） 
+    _tmpMatrix.LoadIdentity();
+    {
+        // 将 Layout0..1 转换为 -1..1 
+        _tmpMatrix.TranslateRelative(-1.0f, -1.0f);
+        _tmpMatrix.ScaleRelative(2.0f, 2.0f);
+    }
+    {
+        // 视图转到 Layout0..1
+        _tmpMatrix.TranslateRelative(layoutBoundsOnTex01->X, layoutBoundsOnTex01->Y); //new = [translate]
+        _tmpMatrix.ScaleRelative(scaleX, scaleY); //new = [translate][scale]
+        _tmpMatrix.TranslateRelative(-_tmpBoundsOnModel.X, -_tmpBoundsOnModel.Y);
+        //new = [translate][scale][translate]
+    }
+    // tmpMatrixForMask 是计算结果
+    _tmpMatrixForMask.SetMatrix(_tmpMatrix.GetArray());
+}
+
+//--------- 在绘制时计算蒙版参考矩阵 
+{
+    // 找到传递给着色器的矩阵 <<<<<<<<<<<<<<<<<<<<<<<< 需要优化（逆序计算来简化） 
+    _tmpMatrix.LoadIdentity();
+    {
+        _tmpMatrix.TranslateRelative(layoutBoundsOnTex01->X, layoutBoundsOnTex01->Y); //new = [translate]
+        _tmpMatrix.ScaleRelative(scaleX, scaleY); //new = [translate][scale]
+        _tmpMatrix.TranslateRelative(-_tmpBoundsOnModel.X, -_tmpBoundsOnModel.Y);
+        //new = [translate][scale][translate]
+    }
+
+    _tmpMatrixForDraw.SetMatrix(_tmpMatrix.GetArray());
+}
+
+clipContext->_matrixForMask.SetMatrix(_tmpMatrixForMask.GetArray());
+
+clipContext->_matrixForDraw.SetMatrix(_tmpMatrixForDraw.GetArray());
+```
+
+## 蒙版缓冲区的动态调整大小 
+
+![动态调整大小](https://docs.live2d.com/wp-content/uploads/2018/05/maskbuffersize.gif)
+
+GLES2 渲染器提供了一个 API 来在运行时调整蒙版缓冲区的大小。  
+目前，蒙版缓冲区的大小设置为 256 x 256（像素）作为初始值，但如果要将蒙版生成区域分割成9张，在 85 x 85（像素）的矩形区域中绘制的蒙版形状进一步放大，用作裁剪区域。  
+结果，裁剪结果的边缘变得糊上加糊。  
+我们提供了一个 API，可以在程序执行时更改蒙版缓冲区的大小，作为对此的解决方案。   
+
+例如，通过将蒙版缓冲区的大小从 256 x 256 设置为 1024 x 1024，如果将蒙版生成区域分割成9张，就可以在 341 x 341 的矩形区域内绘制蒙版形状。  
+您还可以放大并将其用作裁剪区域，以消除裁剪结果边缘的模糊和渗色。   
+
+* 增加蒙版缓冲区的大小⇒ 要处理的像素数增加，速度会变慢，但绘制结果会很漂亮。  
+* 减小蒙版缓冲区的大小⇒ 由于减少了要处理的像素数，速度会更快，但绘制结果会很拉。   
+
+```c++
+void CubismRenderer_OpenGLES2::SetClippingMaskBufferSize(csmInt32 size)
+{
+    // 销毁并重新创建实例以调整 FrameBuffer 的大小 
+    CSM_DELETE_SELF(CubismClippingManager_OpenGLES2, _clippingManager);
+
+    _clippingManager = CSM_NEW CubismClippingManager_OpenGLES2();
+
+    _clippingManager->SetClippingMaskBufferSize(size);
+
+    _clippingManager->Initialize(
+        *GetModel(),
+        GetModel()->GetDrawableCount(),
+        GetModel()->GetDrawableMasks(),
+        GetModel()->GetDrawableMaskCounts()
+    );
+}
+```
+
+## 预处理方法可以提高性能的原因 
+
+作为移动端特有的情况，对于 GPU 的 Clear 指令和渲染目标切换指令的处理成本可能高于其他指令。  
+当使用原理方法绘制时，这些昂贵的指令被执行的次数与需要蒙版的 Drawable 的数量一样多。  
+但是，在预处理方法的情况下，可以减少这些指令的执行次数，这有望提高在智能手机等上的性能。   
+
+为了真正理解效果，我们来衡量一下渲染中每个处理单元的时间成本。  
+作为测量方法，请检查如下所示的源代码。 为每个构建单独测量层。  
+此外，要测试的模型是 Haru 集成的。  
+我们准备了两种类型的 Android 设备和一种类型的 Windows 设备进行测量。  
+测量是通过 Android 端的 clock_gettime 函数和 Windows 端的 QueryPerformanceCounter 函数将结果缓存到数组中并计算平均值。  
+
+### 裁剪蒙版生成器（第 1 层） 
+
+```c++
+void CubismClippingManager_OpenGLES2::SetupClippingContext(CubismModel& model, CubismRenderer_OpenGLES2* renderer)
+{
+  ・
+  ・
+  ・
+        {	//　★渲染目标切换的测量 
+            P_TIME1(ProcessingTime cl(s_switch);)
+            // ---------- 蒙版绘制过程 -----------
+            // 激活蒙版的 RenderTexture
+            glBindFramebuffer(GL_FRAMEBUFFER, _maskRenderTexture);
+        }
+
+        {	//　★缓冲区清除的测量（填充过程） 
+            P_TIME1(ProcessingTime cl(s_clear);)
+            // 清除蒙版
+            // （暂定）1为无效（未绘制）区域，0为有效（绘制）区域。 （着色器中的 Cd * Cs 通过乘以接近 0 的值来制作蒙版。乘以 1 时，什么都不会发生） 
+            glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
+　・
+　・
+　・
+        {	//　★渲染目标切换的测量2
+            P_TIME1(ProcessingTime cl(s_switch);)
+            // --- 后处理 ---
+            glBindFramebuffer(GL_FRAMEBUFFER, oldFBO); // 还原渲染目标
+        }
+  ・
+  ・
+  ・
+}
+```
+
+CubismClippingManager\_OpenGLES2::SetupClippingContext 测量切换渲染目标和填充的时间。 
+
+### 模型整体绘制（混合层1和2） 
+
+```c++
+void CubismRenderer_OpenGLES2::DoDrawModel()
+{
+  
+  
+    {	//　★整个蒙版缓冲区生成的测量 
+        P_TIME2(ProcessingTime makemask(s_maskmake);)
+        if (_clippingManager != NULL)
+        {
+            PreDraw();
+            _clippingManager->SetupClippingContext(*GetModel(), this);
+        }
+    }
+
+    {　//　★渲染预处理的测量
+        P_TIME1(ProcessingTime makemask(s_predraw);)
+        // 请注意，即使在上面裁剪过程中，PreDraw 也会被调用一次！！ 
+        // 译者注：反正就是一定会调用一次
+        PreDraw();
+    }
+
+
+    const csmInt32 drawableCount = GetModel()->GetDrawableCount();
+    const csmInt32* renderOrder = GetModel()->GetDrawableRenderOrders();
+  
+  
+    {　//　★测量排序时间 
+        P_TIME1(ProcessingTime makemask(s_sort);)
+        // 按绘制顺序对索引进行排序 
+        for (csmInt32 i = 0; i < drawableCount; ++i)
+        {
+            const csmInt32 order = renderOrder[i];
+            _sortedDrawableIndexList[order] = i;
+        }
+    }
+
+    {　//　★测量除蒙版以外的绘图时间 
+        P_TIME2(ProcessingTime makemask(s_draw);)
+        // 绘制
+        for (csmInt32 i = 0; i < drawableCount; ++i)
+        {
+            const csmInt32 drawableIndex = _sortedDrawableIndexList[i];
+
+            // 设置裁剪蒙版 
+            SetClippingContextBufferForDraw((_clippingManager != NULL)
+                ? (*_clippingManager->GetClippingContextListForDraw())[drawableIndex]
+                : NULL);
+
+            IsCulling(GetModel()->GetDrawableCulling(drawableIndex) != 0);
+
+            DrawMesh(
+                GetModel()->GetDrawableTextureIndices(drawableIndex),
+                GetModel()->GetDrawableVertexIndexCount(drawableIndex),
+                GetModel()->GetDrawableVertexCount(drawableIndex),
+                const_cast<csmUint16*>(GetModel()->GetDrawableVertexIndices(drawableIndex)),
+                const_cast<csmFloat32*>(GetModel()->GetDrawableVertices(drawableIndex)),
+                reinterpret_cast<csmFloat32*>(const_cast<Core::csmVector2*>(GetModel()->GetDrawableVertexUvs(drawableIndex))),
+                GetModel()->GetDrawableOpacity(drawableIndex),
+                GetModel()->GetDrawableBlendMode(drawableIndex)
+            );
+        }
+    }
+
+    {　//　★测量渲染后处理
+        P_TIME1(ProcessingTime makemask(s_post);)
+        //
+        PostDraw();
+    }
+}
+```
+
+测量绘图前、排序和绘图后处理。   
+它也是通过划分图层在蒙版生成和其他绘图的大纲中测量的。   
+
+### 网格绘制（第 1 层） 
+
+```c++
+void CubismRenderer_OpenGLES2::DrawMesh(csmInt32 textureNo, csmInt32 indexCount, csmInt32 vertexCount
+                                        , csmUint16* indexArray, csmFloat32* vertexArray, csmFloat32* uvArray
+                                        , csmFloat32 opacity, CubismBlendMode colorBlendMode)
+{
+　・
+　・
+　・
+    {　//　★测量 shader 中数据的设定时间 
+        P_TIME1(ProcessingTime sharder(s_sharder);)
+        CubismShader_OpenGLES2::GetInstance()->SetupShaderProgram(
+            this, drawTextureId, vertexCount, vertexArray, uvArray
+            , opacity, colorBlendMode, modelColorRGBA, IsPremultipliedAlpha()
+            , GetMvpMatrix()
+        );
+    }
+
+    {　//　★单个绘图命令的用时测量 
+        P_TIME1(ProcessingTime gldraw(s_gldraw);)
+        // ポリゴンメッシュを描画する
+        glDrawElements(GL_TRIANGLES, indexCount, GL_UNSIGNED_SHORT, indexArray);
+    }
+
+    // 后处理
+    glUseProgram(0);
+    SetClippingContextBufferForDraw(NULL);
+    SetClippingContextBufferForMask(NULL);
+}
+
+```
+
+CubismRenderer_OpenGLES2::DrawMesh 测量着色器的设置时间和单次绘图指令的时间。 
+
+### 第 3 层 
+
+```c++
+void LAppModel::Update()
+{
+    {
+        P_TIME3(ProcessingTime up(s_paramup);)
+        const csmFloat32 deltaTimeSeconds = LAppPal::GetDeltaTime();
+        _userTimeSeconds += deltaTimeSeconds;
+      ・
+      ・
+      ・
+        // 姿势设置 
+        if (_pose != NULL)
+        {
+            _pose->UpdateParameters(_model, deltaTimeSeconds);
+        }
+    }
+    {
+        P_TIME3(ProcessingTime ren(s_modelup);)
+
+        _model->Update();
+
+    }
+}
+```
+
+```c++
+void LAppModel::Draw(CubismMatrix44& matrix)
+{
+    P_TIME3(ProcessingTime ren(s_rendering);)
+
+    matrix.MultiplyByMatrix(_modelMatrix);
+
+    GetRenderer<Rendering::CubismRenderer_OpenGLES2>()->SetMvpMatrix(&matrix);
+
+    DoDraw();
+}
+```
+
+更新流程概述   
+我们把它分为三个部分：参数计算、模型更新和渲染。   
+
+### 结果 
+
+|               |Android1   |Android2   |Winpc1   |
+|---------------|-----------|-----------|---------|
+|L1clear        |1781.20    |218.80     |26.80    |
+|L1gldraw       |45.47      |51.63      |10.58    |
+|L1sharder      |12.31      |9.34       |5.37     |
+|L1post         |1.50       |1.00       |0.10     |
+|L1switch       |10.70      |56.30      |7.80     |
+|L1predraw      |15.90      |8.20       |2.20     |
+|L1sort         |7.60       |7.00       |0.60     |
+|L2MaskMake     |2686.80    |1357.60    |318.50   |
+|L2draw         |4004.10    |4013.20    |1217.00  |
+|L3paramupdate  |392.00     |375.40     |89.70    |
+|L3modelupdate  |1357.50    |1410.90    |1070.40  |
+|L3rendering    |6715.70    |5233.70    |1892.00  |
+
+> 译者注：Markdown 加表格颜色有点麻烦，请去原文看吧（摊手）
+
+上表显示了上图所示部分的执行时间。  
+可以看到 Clear 在移动端的开销比较大，切换渲染目标比其他指令重。  
+这个繁重的指令运行与原理上绘制时需要的蒙版一样多的 Drawable。  
+由于该计算只能进行一次，因此可以预期智能手机等的性能改进。   
+
+## 将蒙版处理切换为高清方式 
+
+如上所述，每次绘制时生成蒙版的方法会影响低性能终端的性能。
+
+但是，当画面质量比运行时的性能更重要时，这种方法更适合，例如当最终输出为视频时。
+
+在 2018/12/20 之后的SDK中，可以将蒙版处理切换为高清方式。  
+要切换到高清方法，请将 true 传递给以下 API。   
+
+```c++
+CubismRenderer::UseHighPrecisionMask(true);
 ```

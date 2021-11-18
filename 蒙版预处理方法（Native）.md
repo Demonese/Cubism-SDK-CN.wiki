@@ -15,11 +15,11 @@ Live2D Cubism SDK for Native 采用“预处理”的方法，在模型绘制过
 但是，仅仅提前准备蒙版需要多个蒙版缓冲区，这会给内存带来压力。  
 为了解决这个问题，可以对一个蒙版缓冲区进行以下处理，以减少内存压力，将其视为正在同时使用的多个蒙版缓冲区。   
 
-## 蒙版集成
+## 蒙版合并
 
 由于所有蒙版都是预先生成的，因此接收相同蒙版指定的 Drawable 可以减少使用相同蒙版图像生成的张数。 
 
-![集成前后](https://docs.live2d.com/wp-content/uploads/2018/05/a975a4adfa3fc83abe5b7777a689a7a5.png)
+![合并前后](https://docs.live2d.com/wp-content/uploads/2018/05/a975a4adfa3fc83abe5b7777a689a7a5.png)
 
 这个过程是在 CubismRenderer\_OpenGLES2::Initialize 函数调用中完成的。   
 这是由 CubismClippingManager\_OpenGLES2::Initialize 函数完成的。   

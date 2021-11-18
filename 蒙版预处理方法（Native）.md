@@ -62,7 +62,7 @@ void CubismClippingManager_OpenGLES2::Initialize(CubismModel& model, csmInt32 dr
 普通蒙版仅使用其 A 通道来应用遮罩，而用不到 RGB 通道。  
 因此，通过在 RGBA 中保存单独的遮罩数据，一个蒙版缓冲区可以作为四个蒙版缓冲区处理。   
 
-![按颜色信息分离](https://docs.live2d.com/wp-content/uploads/2018/05/517548e3c24056d2d13cd23faf86db98.png)
+![按颜色信息分离](https://github.com/Demonese/Cubism-SDK-CN/raw/main/image/3.png)
 
 > 译者注：其实就是把没用上的 RGB 通道也拿来存 A 通道
 
@@ -71,7 +71,7 @@ void CubismClippingManager_OpenGLES2::Initialize(CubismModel& model, csmInt32 dr
 当 4 个蒙版缓冲区还不够时，通过分割为 2 个分区、4 个分区和 9 个分区的蒙版缓冲区来增加蒙版数量。  
 由于还有颜色信息的划分，因此可以容纳多达 36 个 4 x 9 的不同蒙版。   
 
-![不同的分割方式](https://docs.live2d.com/wp-content/uploads/2018/05/e1c7fc87e3c9bb71be7a93a1b37e2cfc.png)
+![不同的分割方式](https://github.com/Demonese/Cubism-SDK-CN/raw/main/image/4.png)
 
 此外，为了防止蒙版图像被压坏，请使用应用蒙版的所有 Drawable 矩形绘制蒙版。  
 因此，需要为使用的蒙版生成范围、蒙版和变换矩阵。   

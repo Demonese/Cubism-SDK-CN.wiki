@@ -482,7 +482,7 @@ void CubismRenderer_OpenGLES2::DrawMesh(csmInt32 textureNo, csmInt32 indexCount,
 
     {　//　★单个绘图命令的用时测量 
         P_TIME1(ProcessingTime gldraw(s_gldraw);)
-        // ポリゴンメッシュを描画する
+        // 绘制多边形网格 
         glDrawElements(GL_TRIANGLES, indexCount, GL_UNSIGNED_SHORT, indexArray);
     }
 

@@ -303,7 +303,7 @@ clipContext->_matrixForDraw.SetMatrix(_tmpMatrixForDraw.GetArray());
 
 ## 蒙版缓冲区的动态调整大小 
 
-![动态调整大小](https://docs.live2d.com/wp-content/uploads/2018/05/maskbuffersize.gif)
+![动态调整大小](https://github.com/Demonese/Cubism-SDK-CN/raw/main/image/6.png)
 
 GLES2 渲染器提供了一个 API 来在运行时调整蒙版缓冲区的大小。  
 目前，蒙版缓冲区的大小设置为 256 x 256（像素）作为初始值，但如果要将蒙版生成区域分割成9张，在 85 x 85（像素）的矩形区域中绘制的蒙版形状进一步放大，用作裁剪区域。  

@@ -76,7 +76,7 @@ void CubismClippingManager_OpenGLES2::Initialize(CubismModel& model, csmInt32 dr
 此外，为了防止蒙版图像被压坏，请使用应用蒙版的所有 Drawable 矩形绘制蒙版。  
 因此，需要为使用的蒙版生成范围、蒙版和变换矩阵。   
 
-![处理多分割蒙版](https://docs.live2d.com/wp-content/uploads/2018/05/2018-05-14_15h09_41-2.png)
+![处理多分割蒙版](https://github.com/Demonese/Cubism-SDK-CN/raw/main/image/5.png)
 
 ### 检查矩形 
 
